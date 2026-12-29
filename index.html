@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Postmortem chess review</title>
+<meta name="claude:search" content="Chess game review and analysis tool. Paste a PGN and the Stockfish engine runs in the browser to grade every move as brilliant, best, mistake or blunder, with accuracy scores, an evaluation graph, coach comments, engine lines and a retry mode for mistakes. Walnut board on white or dark brown. Also known as a game analyzer, PGN analysis board or post-mortem.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap">
+<link rel="stylesheet" href="pieces.css">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1c1310);--band:light-dark(#4a2c20,#120b09);--panel:light-dark(#f5efea,#2a1d18);--line:light-dark(#dfd3ca,#46332b);--ink:light-dark(#241610,#f6ece5);--dim:light-dark(#6c574c,#bda89c);--btn:light-dark(#241610,#f6ece5);--btnink:light-dark(#fff,#241610);--lt:#ecd8bb;--dk:#a9744f}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,p{margin:0}h1,h2{font-weight:750;font-stretch:115%;line-height:1.1}h2{font-size:26px}h3{font-size:17px}
+.w{max-width:1240px;margin:auto;padding-inline:16px}
+button,select,.file{font:600 16px/1.2 Archivo,system-ui,sans-serif;min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);cursor:pointer}
+button:hover,.file:hover{border-color:var(--dim)}button:disabled{opacity:.4;cursor:default}
+.pri{background:var(--btn);color:var(--btnink);border-color:var(--btn)}
+:focus-visible{outline:3px solid #3f7fd0;outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.dim{color:var(--dim)}.sm{font-size:14px}[hidden]{display:none!important}
+.ic{display:inline-block;flex:none;vertical-align:-5px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+.top{background:var(--band);color:#fff6ee}.top .w{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:60px}
+.top h1{font-size:22px}.top button{background:#fff6ee;color:#241610;border:0}
+#intake{background:var(--band);color:#fff6ee;padding:4px 0 20px}
+#intake label.l{display:block;font-weight:600;margin-bottom:8px}
+#pgn{width:100%;height:104px;resize:vertical;border:0;border-radius:8px;padding:12px;font:16px/1.45 Archivo,system-ui,sans-serif;background:#fff6ee;color:#241610;margin-bottom:10px;display:block}
+#pgn::placeholder{color:#7a6457}
+#intake .pri{background:#ecd8bb;color:#241610;border-color:#ecd8bb}
+#intake button:not(.pri),#intake select,.file{background:transparent;color:#fff6ee;border-color:#a58a7b}#intake option{color:#241610;background:#fff}
+.file{display:inline-flex;align-items:center;position:relative}.file input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer;font-size:16px}
+#err{color:#ffd0c4;font-weight:600;margin-top:10px}#recent{margin-top:12px}#recent button{font-size:14px;font-weight:500}
+</style>
+<header class="top"><div class="w"><h1>Postmortem</h1><button id="again" hidden>Review another game</button></div></header>
+<section id="intake"><div class="w">
+<label class="l" for="pgn">Paste a PGN to review your game</label>
+<textarea id="pgn" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="1. e4 e5 2. Nf3 Nc6 …"></textarea>
+<div class="row"><button class="pri" id="go">Review game</button>
+<select id="speed" aria-label="Analysis depth"><option value="60000">Quick</option><option value="250000" selected>Standard</option><option value="1000000">Deep</option></select>
+<span class="file"><span>Open file</span><input type="file" id="file" accept=".pgn,.txt" aria-label="Open a PGN file"></span>
+<button id="sample">Sample game</button></div>
+<div id="pick" class="row" hidden style="margin-top:10px"><label for="games">This file has several games:</label><select id="games"></select></div>
+<p id="err" role="alert" hidden></p>
+<div id="recent" class="row"></div>
+</div></section>
+
+<style>
+#stage{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;padding-block:12px 28px}
+.pl{display:flex;align-items:center;gap:8px;min-height:36px;font-weight:650}.pl .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pl i{width:14px;height:14px;border-radius:3px;border:1px solid var(--dim);flex:none}.pl .cap{font-weight:500;font-size:14px;color:var(--dim);white-space:nowrap}
+.pl .clk{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:500}.pl .acc{margin-left:auto;font-variant-numeric:tabular-nums}.pl .clk+.acc{margin-left:4px}
+.bw{display:grid;grid-template-columns:22px minmax(0,1fr);gap:6px}
+#bar{position:relative;background:#3a2a22;border-radius:4px;overflow:hidden;border:1px solid var(--line)}#bar b{position:absolute;left:0;right:0;bottom:0;background:#fffaf4;transition:height .3s}
+#bar.f b{bottom:auto;top:0}#bar span{position:absolute;left:0;right:0;text-align:center;font:700 10px/16px Archivo,sans-serif;font-stretch:75%;z-index:1}
+#board{position:relative;aspect-ratio:1;border-radius:4px;overflow:hidden;user-select:none;-webkit-user-select:none;touch-action:manipulation;background:var(--lt) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 2 2' shape-rendering='crispEdges'%3E%3Cpath fill='%23a9744f' d='M1 0h1v1H0v1h1z'/%3E%3C/svg%3E") 0 0/25% 25%}
+#board>*{position:absolute;left:0;top:0;width:12.5%;height:12.5%;pointer-events:none}
+#board .pc{background-size:100%;transition:transform .16s ease-out;z-index:2}#board .pc.drag{transition:none;z-index:6}
+#board .hl{opacity:.62}#board .sel{background:#3f7fd0;opacity:.5}#board .dot::after{content:"";position:absolute;inset:35%;border-radius:50%;background:#24161088}#board .dot.x::after{inset:4%;background:none;border:4px solid #24161077}
+#board .co{font:700 11px/1 Archivo,sans-serif;padding:3px;z-index:1}#board .co.f{display:flex;align-items:flex-end;justify-content:flex-end}
+#board svg.ar{width:100%;height:100%;z-index:4}#board .bdg{z-index:5;width:5.6%;height:5.6%}#board .bdg svg{width:100%;height:100%;display:block}
+#promo{position:absolute!important;inset:0;width:100%!important;height:100%!important;z-index:9;background:#241610aa;display:flex;align-items:center;justify-content:center;gap:6px;pointer-events:auto!important}#promo button{width:20%;aspect-ratio:1;background-color:#ecd8bb;background-size:88%;background-repeat:no-repeat;background-position:center}
+.nav{display:grid;grid-template-columns:repeat(6,1fr);gap:6px;margin-top:4px}.nav button{padding:0;display:grid;place-items:center}.nav svg{width:22px;height:22px;fill:currentColor}
+#side{display:grid;gap:14px;align-content:start}
+#coach{background:var(--panel);border-radius:10px;padding:14px;min-height:112px}#coach .hd{display:flex;gap:10px;align-items:center;font-size:19px;font-weight:700;line-height:1.25}#coach .hd .ev{margin-left:auto;font-variant-numeric:tabular-nums;font-size:16px}
+#coach p{margin-top:6px}#coach .row{margin-top:10px}
+#lines{margin-top:10px;border-top:1px solid var(--line);font-size:14px}#lines div{display:flex;gap:8px;padding-top:7px;align-items:baseline}#lines b{flex:none;min-width:46px;font-variant-numeric:tabular-nums}
+#lines span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}#lines button{all:unset;cursor:pointer;padding:4px 3px;border-radius:4px}#lines button:hover{background:var(--line)}#lines button:focus-visible{outline:2px solid #3f7fd0}
+#graph{display:block;width:100%;height:96px;border-radius:8px;background:#3a2a22;cursor:pointer;touch-action:pan-y}
+#prog{background:var(--panel);border-radius:10px;padding:14px}#prog .t{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:8px 0 10px}#prog .t b{display:block;height:100%;width:0;background:var(--ink)}
+#moves{display:grid;grid-template-columns:38px 1fr 1fr;gap:2px 4px;max-height:300px;overflow-y:auto;position:relative;align-items:center}
+#moves span{color:var(--dim);font-size:14px;text-align:right;padding-right:4px}#moves button{border:0;background:none;text-align:left;min-height:38px;padding:0 8px;display:flex;gap:7px;align-items:center;font-weight:550;border-radius:6px}#moves button[aria-current=true]{background:var(--btn);color:var(--btnink)}
+#opn{font-size:15px;font-weight:600}
+@media(min-width:680px){#stage{grid-template-columns:minmax(0,1.25fr) minmax(280px,1fr);gap:20px}}
+@media(min-width:1000px){#stage{grid-template-columns:minmax(0,min(720px,calc(100dvh - 190px))) minmax(0,1fr);gap:32px}#moves{max-height:340px}}
+</style>
+<main><div class="w" id="stage">
+<div><div class="pl" id="pt"></div>
+<div class="bw"><div id="bar" role="img" aria-label="Evaluation"><b></b><span></span></div><div id="board" role="img" aria-label="Chess board"></div></div>
+<div class="pl" id="pb"></div>
+<div class="nav" id="nav">
+<button data-a="first" aria-label="First move"><svg viewBox="0 0 24 24"><path d="M5 5h3v14H5zM20 5v14L9 12z"/></svg></button>
+<button data-a="prev" aria-label="Previous move"><svg viewBox="0 0 24 24"><path d="M17 5v14L6 12z"/></svg></button>
+<button data-a="play" aria-label="Play through the game"><svg viewBox="0 0 24 24"><path id="pp" d="M7 4l13 8-13 8z"/></svg></button>
+<button data-a="next" aria-label="Next move"><svg viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></svg></button>
+<button data-a="last" aria-label="Last move"><svg viewBox="0 0 24 24"><path d="M16 5h3v14h-3zM4 5v14l11-7z"/></svg></button>
+<button data-a="flip" aria-label="Flip board"><svg viewBox="0 0 24 24"><path d="M7 3l5 5H9v8H5V8H2zM17 21l-5-5h3V8h4v8h3z"/></svg></button></div></div>
+<div id="side">
+<div id="prog" hidden><b id="pmsg">Loading the engine</b><div class="t"><b></b></div><button id="stop">Stop</button></div>
+<div id="coach" aria-live="polite"></div>
+<svg id="graph" role="img" aria-label="Evaluation graph. Tap to jump to a move."></svg>
+<div id="opn"></div>
+<div id="moves"></div>
+</div></div>
+
+<style>
+#report{background:var(--panel);padding-block:32px 40px}
+#sum{margin:6px 0 20px;max-width:65ch}
+.rg{display:grid;grid-template-columns:minmax(0,1fr);gap:32px}
+.sc{display:grid;grid-template-columns:1fr 1fr;border-radius:10px;overflow:hidden;margin-bottom:16px}.sc div{padding:16px;background:#fffaf4;color:#241610}.sc div+div{background:#3a2a22;color:#fffaf4}
+.sc strong{display:block;font-size:clamp(40px,11vw,60px);line-height:1;font-weight:750;font-stretch:110%;font-variant-numeric:tabular-nums}.sc span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ct{display:grid;grid-template-columns:minmax(0,1fr) 56px 24px 56px;align-items:center;border-top:1px solid var(--line);min-height:44px;gap:4px}
+.ct>button,.ct>em{font:700 17px/1 Archivo,sans-serif;font-variant-numeric:tabular-nums;justify-self:stretch;text-align:center;border:0;background:none;padding:0}.ct>button:hover{background:var(--line)}.ct>em{color:var(--dim);font-weight:500}
+.ph{display:grid;grid-template-columns:minmax(0,1fr) 64px 64px;border-top:1px solid var(--line);padding:9px 0;font-variant-numeric:tabular-nums}.ph b{text-align:center}
+#keys{display:grid;gap:8px;margin-top:12px}#keys>div{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:10px;align-items:center;background:var(--bg);border-radius:10px;padding:10px 12px}
+#keys .g{all:unset;cursor:pointer}#keys .g:focus-visible{outline:3px solid #3f7fd0}#keys .g b,#keys .g span{display:block}
+footer{background:var(--band);color:#e6d3c6;padding:20px 0;font-size:14px}footer a{color:#fff6ee}
+@media(min-width:680px){.rg{grid-template-columns:1fr 1fr}}
+</style>
+<section id="report"><div class="w"><h2 id="rt"></h2><p id="sum" class="dim"></p><div class="rg">
+<div><div class="sc" id="acc"></div><div id="cts"></div></div>
+<div><h3>Accuracy by phase</h3><div id="phs" style="margin:8px 0 28px"></div><h3>Key moments</h3><div id="keys"></div>
+<div class="row" style="margin-top:20px"><button id="copy">Copy annotated PGN</button><span id="copied" class="sm dim" role="status"></span></div></div>
+</div></div></section></main>
+<footer><div class="w">Engine: Stockfish 19 lite (<a href="https://github.com/nmrugg/stockfish.js">stockfish.js</a>, GPLv3), running on your device. Pieces by Colin M.L. Burnett (CC BY-SA 3.0). Opening names from <a href="https://github.com/lichess-org/chess-openings">lichess chess-openings</a>. Move grades are this site’s own formula, so they can differ from other sites.</div></footer>
+<script type="module" src="app.js"></script>
+</body></html>
